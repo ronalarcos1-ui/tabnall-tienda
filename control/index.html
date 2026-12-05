@@ -29,7 +29,8 @@ let KEY='tabnall-control-v1',TEST_KEY='tabnall-control-test-v1',SYNC_KEY='tabnal
 let testMode=false;let state=blank();try{const raw=localStorage.getItem(KEY);if(raw){const v=JSON.parse(raw);if(Array.isArray(v.products)&&Array.isArray(v.sales)&&Array.isArray(v.expenses))state=v}}catch(e){alert('No se pudieron cargar los datos locales. Importa un respaldo antes de registrar nuevos movimientos.')}
 const SUPABASE_URL='https://gzunmqxvalyiciedcxdp.supabase.co';
 const SUPABASE_KEY='sb_publishable_JFPyXZ_P7vrZxl6kA0y07A_92h5C4ph';
-const client=window.supabase?.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+async function boundedFetch(input,init={}){const controller=new AbortController();const signal=init.signal;const abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,20000);try{return await fetch(input,{...init,signal:controller.signal})}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}
+const client=window.supabase?.createClient(SUPABASE_URL,SUPABASE_KEY,{global:{fetch:boundedFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 let cloudUser=null,cloudReady=false,cloudBusy=Promise.resolve(),cloudDirty=false,cloudRevision=null,localVersion=0,syncPending=false;
 let syncMeta={revision:null,pending:false,userId:null};try{syncMeta={...syncMeta,...JSON.parse(localStorage.getItem(SYNC_KEY)||'{}')}}catch(e){console.warn('Sync metadata unreadable',e)}
 function accountStorage(userId){
@@ -98,11 +99,14 @@ async function startCloud(user){
 }
 $('authForm').onsubmit=async e=>{
  e.preventDefault();if(!client)return $('authMessage').textContent='No cargó la conexión segura. Revisa Internet y vuelve a abrir la aplicación.';
+ const button=$('authForm').querySelector('button.primary');if(button.disabled)return;button.disabled=true;
  $('authMessage').textContent='Verificando acceso…';
- const {data,error}=await client.auth.signInWithPassword({email:$('authEmail').value.trim(),password:$('authPassword').value});
- $('authPassword').value='';
- if(error)return $('authMessage').textContent='No se pudo iniciar sesión: '+error.message;
- await startCloud(data.user)
+ let timer=setTimeout(()=>{$('authMessage').textContent='La conexión está tardando demasiado. Si no termina, cierra y vuelve a abrir la aplicación o cambia de red.'},15000);
+ try{const {data,error}=await client.auth.signInWithPassword({email:$('authEmail').value.trim(),password:$('authPassword').value});
+ if(error)throw error;if(!data?.user)throw Error('No se recibió una sesión válida');
+ $('authPassword').value='';$('authMessage').textContent='Acceso verificado. Cargando datos…';await startCloud(data.user)
+ }catch(error){$('authMessage').textContent='No se pudo iniciar sesión: '+(error.message||'Error de conexión')+'. Intenta nuevamente.'}
+ finally{clearTimeout(timer);button.disabled=false}
 };
 $('registerAccount').onclick=async()=>{
  if(!client)return $('authMessage').textContent='No hay conexión con Supabase.';
@@ -736,7 +740,7 @@ $('restore').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{con
 $('csv').onclick=()=>{const m=$('month').value,rows=[['tipo','fecha','concepto','cantidad','precio_unitario','costo_unitario','total']];for(const s of state.sales.filter(x=>x.date.startsWith(m)))rows.push(['venta',s.date,s.name,s.qty,s.price,s.cost,s.qty*s.price]);for(const e of state.expenses.filter(x=>x.date.startsWith(m)))rows.push(['gasto',e.date,e.name,1,e.amount,0,e.amount]);const esc=x=>'"'+String(x??'').replaceAll('"','""')+'"';download('TABNALL_CONTROL_'+m+'.csv','\uFEFF'+rows.map(r=>r.map(esc).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
 $('sdate').value=date();$('edate').value=date();$('cashDate').value=date();$('closingDate').value=date();$('month').value=date().slice(0,7);$('month').onchange=monthReport;updateModeUI();render();
 // Version check: never reload without the user's explicit action.
-const TABNALL_WEB_VERSION='2026.12.05.5';
+const TABNALL_WEB_VERSION='2026.12.05.6';
 const updateBanner=document.createElement('aside');
 updateBanner.id='tabnallUpdateBanner';
 updateBanner.setAttribute('role','status');
