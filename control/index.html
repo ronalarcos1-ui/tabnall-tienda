@@ -280,15 +280,15 @@ $('proCheckSecurity').onclick=()=>{proSecurityStatus();if(syncMeta?.pending)aler
 
 
 function financeRows(data){
- const rows=[];const add=(date,name,method,amount,type,source)=>{if(Number.isFinite(Number(amount))&&Number(amount)>0)rows.push({date,name,method:method||'Sin clasificar',amount:Number(amount),type,source})};
- for(const s of data.sales){for(const p of s.payments||[])add(p.date,'Cobro · '+s.name,p.method,p.amount,'Ingreso','Venta');if(s.returned)add(s.returnDate,'Reembolso · '+s.name,s.refundMethod,s.refundAmount,'Egreso','Devolución')}
+ const rows=[];const add=(date,name,method,amount,type,source,saleId)=>{if(Number.isFinite(Number(amount))&&Number(amount)>0)rows.push({date,name,method:method||'Sin clasificar',amount:Number(amount),type,source,saleId})};
+ for(const s of data.sales){for(const p of s.payments||[])add(p.date,'Cobro · '+s.name,p.method,p.amount,'Ingreso','Venta',s.id);if(s.returned)add(s.returnDate,'Reembolso · '+s.name,s.refundMethod,s.refundAmount,'Egreso','Devolución')}
  for(const e of data.expenses)add(e.date,e.name,e.method,e.amount,'Egreso',e.category);
  for(const i of data.incomes||[])add(i.date,i.name,i.method,i.amount,'Ingreso',i.category);
  return rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)))
 }
 function financeTotals(rows){return rows.reduce((a,x)=>{a[x.type==='Ingreso'?'income':'out']+=x.amount;return a},{income:0,out:0})}
 function filteredFinance(){const from=$('finFrom').value,to=$('finTo').value;return financeRows(state).filter(x=>(!from||x.date>=from)&&(!to||x.date<=to))}
-function financeList(id,rows){const el=$(id);el.replaceChildren();if(!rows.length){el.textContent='Sin movimientos registrados.';return}for(const x of rows){const c=document.createElement('article');c.className='sale-card';const t=document.createElement('strong');t.textContent=x.type+' · '+money(x.amount);const p=document.createElement('p');p.textContent=[x.date,x.name,x.method,x.source].join(' · ');c.append(t,p);el.append(c)}}
+function financeList(id,rows){const el=$(id);el.replaceChildren();if(!rows.length){el.textContent='Sin movimientos registrados.';return}for(const x of rows){const c=document.createElement('article');c.className='sale-card';const t=document.createElement('strong');t.textContent=x.type+' · '+money(x.amount);const p=document.createElement('p');p.textContent=[x.date,x.name,x.method,x.source].join(' · ');c.append(t,p);if(id==='incomeHistory'&&x.saleId){const b=document.createElement('button');b.type='button';b.className='danger';b.textContent='Anular venta de prueba';b.onclick=()=>deleteSale(x.saleId);c.append(b)}el.append(c)}}
 function renderFinance(){
  const all=financeRows(state),total=financeTotals(all),rows=filteredFinance(),t=financeTotals(rows);
  $('homeFinIn').textContent=money(total.income);$('homeFinOut').textContent=money(total.out);$('homeFinNet').textContent=money(total.income-total.out);
@@ -326,7 +326,7 @@ for(const sale of [...state.sales].reverse()){
  const buttons=document.createElement('div');buttons.className='sale-actions';
  const edit=document.createElement('button');edit.textContent='✎ Editar';edit.onclick=()=>editSale(sale.id);
  const del=document.createElement('button');del.className='danger';del.textContent='Anular venta';del.onclick=()=>deleteSale(sale.id);
- if(sale.returned){const tag=document.createElement('span');tag.textContent='Devuelta';buttons.append(tag)}else{buttons.append(edit,del);const refund=document.createElement('button');refund.textContent='↩ Devolver';refund.onclick=()=>returnSale(sale.id);buttons.append(refund)}const receipt=document.createElement('button');receipt.textContent='🧾 Comprobante';receipt.onclick=()=>printReceipt(sale.id);buttons.append(receipt);card.append(heading,detail,buttons);cards.append(card)
+ if(sale.returned){const tag=document.createElement('span');tag.textContent='Devuelta';buttons.append(tag,del);del.textContent='Eliminar venta de prueba'}else{buttons.append(edit,del);const refund=document.createElement('button');refund.textContent='↩ Devolver';refund.onclick=()=>returnSale(sale.id);buttons.append(refund)}const receipt=document.createElement('button');receipt.textContent='🧾 Comprobante';receipt.onclick=()=>printReceipt(sale.id);buttons.append(receipt);card.append(heading,detail,buttons);cards.append(card)
 }
 const sr=$('salesRows');sr.replaceChildren();for(const s of [...state.sales].reverse())tr(sr,[s.date,s.name,s.qty,money(s.qty*s.price),money(s.qty*(s.price-s.cost))],s.returned?null:()=>deleteSale(s.id));
 const er=$('expensesRows');er.replaceChildren();for(const e of [...state.expenses].reverse())tr(er,[e.date,e.name,e.category,money(e.amount)],()=>{if(!confirm('¿Eliminar gasto?'))return;state.expenses=state.expenses.filter(x=>x.id!==e.id);save()});monthReport();renderAudit();renderCash();renderClosing();renderLowStock();renderContacts();renderPurchases();renderFinance()}
@@ -665,13 +665,13 @@ function returnSale(id){
  if(editingSaleId===id)resetSaleEditor();save();notice('Devolución registrada, inventario reintegrado y reembolso contabilizado')
 }
 function deleteSale(id){
- const sale=state.sales.find(x=>x.id===id);if(!sale||sale.returned)return;
- const p=state.products.find(x=>x.id===sale.productId);if(!p)return alert('No se puede anular: el producto original ya no existe.');
+ const sale=state.sales.find(x=>x.id===id);if(!sale)return;
+ const p=state.products.find(x=>x.id===sale.productId);if(!sale.returned&&!p)return alert('No se puede anular: el producto original ya no existe.');
  const paid=paymentTotal(sale);
- if(!confirm('¿Anular esta venta registrada por error? Se devolverán '+sale.qty+' unidades al inventario y se quitarán '+money(paid)+' de los cobros registrados. Si el cliente realmente pagó, utiliza Devolver venta para registrar el reembolso.'))return;
+ if(!confirm(sale.returned?'¿Eliminar esta venta de prueba ya devuelta? Se quitarán sus cobros y reembolsos del flujo de caja sin modificar nuevamente el inventario. No uses esta opción para ventas reales.':'¿Anular esta venta registrada por error? Se devolverán '+sale.qty+' unidades al inventario y se quitarán '+money(paid)+' de los cobros registrados. Si el cliente realmente pagó, utiliza Devolver venta para registrar el reembolso.'))return;
  const reason=prompt('Motivo de la anulación (obligatorio):','Registro por error');if(!reason||!reason.trim())return;
  const before=JSON.parse(JSON.stringify(state));
- p.qty+=sale.qty;
+ if(!sale.returned)p.qty+=sale.qty;
  state.sales=state.sales.filter(x=>x.id!==id);
  if(!Array.isArray(state.audit))state.audit=[];
  state.audit.push({id:uid(),at:new Date().toISOString(),actor:cloudUser?.email||'Dispositivo local',kind:'sales',action:'Anulación por error',label:sale.name+' · '+reason.trim().slice(0,240),before:sale,after:null});
@@ -731,7 +731,7 @@ $('restore').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{con
 $('csv').onclick=()=>{const m=$('month').value,rows=[['tipo','fecha','concepto','cantidad','precio_unitario','costo_unitario','total']];for(const s of state.sales.filter(x=>x.date.startsWith(m)))rows.push(['venta',s.date,s.name,s.qty,s.price,s.cost,s.qty*s.price]);for(const e of state.expenses.filter(x=>x.date.startsWith(m)))rows.push(['gasto',e.date,e.name,1,e.amount,0,e.amount]);const esc=x=>'"'+String(x??'').replaceAll('"','""')+'"';download('TABNALL_CONTROL_'+m+'.csv','\uFEFF'+rows.map(r=>r.map(esc).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
 $('sdate').value=date();$('edate').value=date();$('cashDate').value=date();$('closingDate').value=date();$('month').value=date().slice(0,7);$('month').onchange=monthReport;updateModeUI();render();
 // Version check: never reload without the user's explicit action.
-const TABNALL_WEB_VERSION='2026.12.05.3';
+const TABNALL_WEB_VERSION='2026.12.05.4';
 const updateBanner=document.createElement('aside');
 updateBanner.id='tabnallUpdateBanner';
 updateBanner.setAttribute('role','status');
